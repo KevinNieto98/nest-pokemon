@@ -1,20 +1,24 @@
 import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { isValidObjectId, Model } from 'mongoose';
+import { Pokemon } from './entities/pokemon.entity';
+
 import { CreatePokemonDto } from './dto/create-pokemon.dto';
 import { UpdatePokemonDto } from './dto/update-pokemon.dto';
-import { isValidObjectId, Model } from 'mongoose';
-import { InjectModel } from '@nestjs/mongoose';
-import { Pokemon } from './entities/pokemon.entity';
+import { PaginationDto } from '../common/dto/pagination.dto';
 
 @Injectable()
 export class PokemonService {
-    constructor(
+
+  constructor(
     
     @InjectModel( Pokemon.name )
     private readonly pokemonModel: Model<Pokemon>,
 
   ) {}
 
-    async create(createPokemonDto: CreatePokemonDto) {
+
+  async create(createPokemonDto: CreatePokemonDto) {
     createPokemonDto.name = createPokemonDto.name.toLocaleLowerCase();
 
     try {
@@ -26,30 +30,45 @@ export class PokemonService {
     }
 
   }
-  findAll() {
-    return `This action returns all pokemon`;
+
+
+
+  findAll( paginationDto: PaginationDto ) {
+
+    const { limit = 10, offset = 0 } = paginationDto;
+
+    return this.pokemonModel.find()
+      .limit( limit )
+      .skip( offset )
+      .sort({
+        no: 1
+      })
+      .select('-__v');
+      
   }
 
-  async findOne(term: string) {
+async findOne(term: string) {
     
-    let pokemon: Pokemon|null =null;
+    // Solo agrega el = null; al final
+let pokemon: Pokemon | null = null;
 
+    // 1. Por número (si el string se puede convertir a número)
     if ( !isNaN(+term) ) {
-      pokemon = await this.pokemonModel.findOne({ no: Number(term )});
+      // El +term convierte el string "25" en el número 25
+      pokemon = await this.pokemonModel.findOne({ no: +term });
     }
 
-    // MongoID
+    // 2. Por MongoID (si es un ID válido de MongoDB)
     if ( !pokemon && isValidObjectId( term ) ) {
       pokemon = await this.pokemonModel.findById( term );
     }
- 
 
-    // Name
+    // 3. Por Nombre
     if ( !pokemon ) {
-      pokemon = await this.pokemonModel.findOne({ name: term.toLowerCase().trim() })
+      pokemon = await this.pokemonModel.findOne({ name: term.toLowerCase().trim() });
     }
 
-
+    // Si después de los 3 intentos no hay nada, lanzamos el error
     if ( !pokemon ) 
       throw new NotFoundException(`Pokemon with id, name or no "${ term }" not found`);
     
@@ -57,21 +76,28 @@ export class PokemonService {
     return pokemon;
   }
 
-  async update( term: string, updatePokemonDto: UpdatePokemonDto) {
+async update(term: string, updatePokemonDto: UpdatePokemonDto) {
 
-    const pokemon = await this.findOne( term );
-    if ( updatePokemonDto.name )
-      updatePokemonDto.name = updatePokemonDto.name.toLowerCase();
-    
-    try {
-      await pokemon.updateOne( updatePokemonDto );
-      return { ...pokemon.toJSON(), ...updatePokemonDto };
-      
-    } catch (error) {
-      this.handleExceptions( error );
-    }
+  const pokemon = await this.findOne(term);
+
+  if (updatePokemonDto.name) {
+    updatePokemonDto.name = updatePokemonDto.name.toLowerCase();
   }
 
+  try {
+    // CAMBIO 1: Usar pokemon.id (o _id) en lugar de pokemon.no
+    await this.pokemonModel.findByIdAndUpdate(pokemon._id, updatePokemonDto);
+
+    // CAMBIO 2: Forzar el tipo en el return para que el spread no falle
+    return { 
+      ...(pokemon.toJSON() as unknown as object), 
+      ...updatePokemonDto 
+    };
+
+  } catch (error) {
+    this.handleExceptions(error);
+  }
+}
   async remove( id: string) {
     // const pokemon = await this.findOne( id );
     // await pokemon.deleteOne();
@@ -81,12 +107,14 @@ export class PokemonService {
     if ( deletedCount === 0 )
       throw new BadRequestException(`Pokemon with id "${ id }" not found`);
 
-    return;
+    return {
+    ok: true,
+    message: `Pokemon con el id ${id} ha sido eliminado.`
+  };;
   }
 
 
-
-    private handleExceptions( error: any ) {
+  private handleExceptions( error: any ) {
     if ( error.code === 11000 ) {
       throw new BadRequestException(`Pokemon exists in db ${ JSON.stringify( error.keyValue ) }`);
     }
